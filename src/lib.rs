@@ -49,6 +49,7 @@ pub mod cpio;
 pub mod lha;
 mod lzx;
 mod num;
+pub mod sit;
 
 #[cfg(test)]
 mod tests;

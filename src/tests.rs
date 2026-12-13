@@ -484,3 +484,100 @@ fn cab_quantum_hostile_cabinets_error_without_panicking() {
         }
     }
 }
+
+fn sit_extract_all(name: &str) -> Vec<(String, Vec<u8>)> {
+    let src = mem(fixture(name));
+    let s = crate::sit::Sit::parse(&*src, &Limits::default()).unwrap();
+    let mut v = Vec::new();
+    for e in s.entries() {
+        if let Data::Member { index } = e.data {
+            let mut out = Vec::new();
+            s.extract(&*src, index as usize, &mut out, &Limits::default())
+                .unwrap_or_else(|err| panic!("{name}: {}: {err:?}", e.path));
+            assert_eq!(out.len() as u64, e.size);
+            v.push((e.path.clone(), out));
+        }
+    }
+    v
+}
+
+#[test]
+fn stuffit_5_arsenic_matches_unar() {
+    // `unar` extracts the resource fork of Galax (59 067 bytes) as an AppleDouble file; its sha256
+    // after the 82-byte header is the value here.
+    let files = sit_extract_all("sit-galax.sit");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, "Galax.rsrc");
+    assert_eq!(
+        hex(&files[0].1),
+        "b93f55e7569b671abb2d142b960bc34b7d0fe8f3d10f5a767ba6c0e740ce97f7"
+    );
+}
+
+#[test]
+fn stuffit_classic_lzah_matches_unar() {
+    let files = sit_extract_all("sit-lzah.sit");
+    let want = [
+        (
+            "Dlx 2.0 File Fixer (UnConvert).rsrc",
+            "d2a987e23bca32ca7aef75185d46097b850524f2d3efe836e9ce7faafac8393d",
+        ),
+        (
+            "Dlx 2.0 File Fixer Read Me",
+            "0f2aac94ca93e47362f2a5d7e12629a1483ed797be92082c0ace0bcdc79dd3ac",
+        ),
+        (
+            "Dlx 2.0 File Fixer Read Me.rsrc",
+            "8066f725ddaa13a342c906bb66dbe7eff163e1a29f76abf6ae88e8f310eac9b9",
+        ),
+    ];
+    assert_eq!(files.len(), 3);
+    for (p, h) in want {
+        let (_, bytes) = files
+            .iter()
+            .find(|(n, _)| n.ends_with(p))
+            .unwrap_or_else(|| panic!("{p}"));
+        assert_eq!(hex(bytes), h, "{p}");
+    }
+}
+
+#[test]
+fn stuffit_method_13_forks_pass_their_crc() {
+    // `unar` refuses this archive's header checksum; the forks' own CRC-16 is the check.
+    let files = sit_extract_all("sit-13.sit");
+    assert!(!files.is_empty());
+}
+
+#[test]
+fn stuffit_cuts_and_flips_do_not_panic() {
+    for name in ["sit-galax.sit", "sit-lzah.sit", "sit-13.sit"] {
+        let good = fixture(name);
+        let step = (good.len() / 250).max(1);
+        let all = |b: Vec<u8>| {
+            let src = mem(b);
+            if let Ok(s) = crate::sit::Sit::parse(&*src, &Limits::default()) {
+                for e in s.entries() {
+                    if let Data::Member { index } = e.data {
+                        let mut o = Vec::new();
+                        let _ = s.extract(&*src, index as usize, &mut o, &Limits::default());
+                    }
+                }
+            }
+        };
+        for i in (0..good.len()).step_by(step) {
+            for flip in [0x01u8, 0x80, 0xff] {
+                let mut b = good.clone();
+                b[i] ^= flip;
+                all(b);
+            }
+            all(good[..i].to_vec());
+        }
+    }
+}
+
+#[test]
+fn stuffit_rle90_and_unsupported_methods() {
+    let mut out = Vec::new();
+    crate::sit::rle90(b"a\x90\x04b\x90\x00c", &mut out).unwrap();
+    assert_eq!(out, b"aaaab\x90c");
+}

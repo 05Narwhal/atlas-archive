@@ -271,8 +271,7 @@ impl Cab {
                         .ok_or_else(|| bad_at(NAME, pos, "no Quantum decoder"))?;
                     frame_out.clear();
                     frame_out.resize(cb_uncomp, 0);
-                    quantum_block(dec, &data, &mut frame_out)
-                        .map_err(|m| bad_at(NAME, pos, m))?;
+                    quantum_block(dec, &data, &mut frame_out).map_err(|m| bad_at(NAME, pos, m))?;
                     write_out(out, &frame_out)?;
                     written = written.saturating_add(cb_uncomp as u64);
                 }
