@@ -88,10 +88,13 @@ impl Lha {
                 return Err(bad_at(NAME, pos, "too many entries"));
             }
             let mut e = e;
-            if e.kind == Kind::File {
+            if e.kind == Kind::File && matches!(e.data, Data::Member { .. }) {
                 e.data = Data::Member {
                     index: u32::try_from(entries.len()).unwrap_or(u32::MAX),
                 };
+            }
+            if next <= pos {
+                return Err(bad_at(NAME, pos, "header does not advance"));
             }
             entries.push(e);
             members.push(m);
@@ -276,6 +279,9 @@ fn read_header(src: &dyn BlockSource, pos: u64, total: u64) -> Result<(Entry, Me
         }
         2 => {
             header_len = u64::from(le16(&head, 0).unwrap_or(0));
+            if header_len < 26 {
+                return Err(bad_at(NAME, pos, "header shorter than its fixed part"));
+            }
             let all = read_vec(
                 src,
                 pos,
@@ -311,6 +317,9 @@ fn read_header(src: &dyn BlockSource, pos: u64, total: u64) -> Result<(Entry, Me
             header_len = u64::from(
                 le32(&all_head, 24).ok_or_else(|| bad_at(NAME, pos, "header cut short"))?,
             );
+            if header_len < 32 {
+                return Err(bad_at(NAME, pos, "header shorter than its fixed part"));
+            }
             if header_len > MAX_HEADER {
                 return Err(bad_at(NAME, pos, "header too large"));
             }
@@ -523,7 +532,11 @@ fn build(
     }
     if kind == Kind::File {
         e.size = size;
-        e.data = Data::Member { index: u32::MAX };
+        e.data = if &method == b"-lh0-" && packed == size {
+            Data::Stored { offset: data_at }
+        } else {
+            Data::Member { index: u32::MAX }
+        };
     }
     let m = Member {
         offset: data_at,

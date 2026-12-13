@@ -389,3 +389,20 @@ fn lha_cuts_and_flips_do_not_panic() {
         }
     }
 }
+
+#[test]
+fn lha_headers_that_do_not_advance_are_refused_fast() {
+    // Level 2 with a header size of 0; level 3 with a header size of 0 and no data.
+    let mut l2 = vec![0u8; 64];
+    l2[0] = 10;
+    l2[2..7].copy_from_slice(b"-lh0-");
+    l2[20] = 2;
+    let mut l3 = vec![0u8; 64];
+    l3[0] = 4;
+    l3[2..7].copy_from_slice(b"-lh0-");
+    l3[20] = 3;
+    for b in [l2, l3] {
+        let src = mem(b);
+        assert!(crate::lha::Lha::parse(&*src, &Limits::default()).is_err());
+    }
+}
