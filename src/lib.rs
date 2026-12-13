@@ -46,6 +46,7 @@
 pub mod ar;
 pub mod cab;
 pub mod cpio;
+pub mod lha;
 mod num;
 
 #[cfg(test)]
@@ -71,6 +72,8 @@ pub enum Data {
     Stored { offset: u64 },
     /// CAB: `size` bytes at this offset of the folder's decoded bytes.
     Folder { folder: u32, offset: u64 },
+    /// The member with this index of the archive's own member list (LHA, StuffIt).
+    Member { index: u32 },
     /// The content is in another cabinet of a set.
     Missing,
 }

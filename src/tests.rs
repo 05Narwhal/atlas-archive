@@ -315,3 +315,77 @@ fn cpio_name_length_and_entry_cap() {
     let src = mem(h);
     assert!(cpio::list(&*src, &Limits::default()).is_err());
 }
+
+fn lha_check(name: &str) {
+    let bytes = fixture(name);
+    assert!(crate::lha::sniff(&bytes), "{name}");
+    let src = mem(bytes);
+    let a = crate::lha::Lha::parse(&*src, &Limits::default()).unwrap();
+    let sums = sums();
+    let want = [
+        "a.txt",
+        "sub/b.txt",
+        "big.txt",
+        "rand.bin",
+        "empty.bin",
+        "a_really_long_file_name_for_ar.txt",
+    ];
+    let want = &want[..a.entries().len()];
+    assert!(want.len() == 4 || want.len() == 6, "{name}");
+    for (i, e) in a.entries().iter().enumerate() {
+        assert_eq!(e.path.replace('\\', "/"), want[i], "{name}");
+        let mut out = Vec::new();
+        a.extract(&*src, i, &mut out).unwrap();
+        assert_eq!(hex(&out), sums[want[i]], "{name}: {}", e.path);
+    }
+}
+
+#[test]
+fn lha_levels_and_methods_read_back() {
+    for (name, method) in [
+        ("l0-o5.lzh", b"-lh5-"),
+        ("l1-o5.lzh", b"-lh5-"),
+        ("l2-o5.lzh", b"-lh5-"),
+        ("l1-o6.lzh", b"-lh6-"),
+        ("l2-o7.lzh", b"-lh7-"),
+        ("l0-o7.lzh", b"-lh7-"),
+        ("l0-z.lzh", b"-lh0-"),
+    ] {
+        lha_check(name);
+        let src = mem(fixture(name));
+        let a = crate::lha::Lha::parse(&*src, &Limits::default()).unwrap();
+        assert_eq!(a.method(2), Some(*method), "{name}");
+    }
+}
+
+#[test]
+fn lha_cuts_and_flips_do_not_panic() {
+    let mut seed = 99u32;
+    for name in ["l0-o5.lzh", "l2-o5.lzh", "l1-o6.lzh", "l2-o7.lzh"] {
+        let bytes = fixture(name);
+        let mut i = 0;
+        while i < bytes.len() {
+            let src = mem(bytes[..i].to_vec());
+            if let Ok(a) = crate::lha::Lha::parse(&*src, &Limits::default()) {
+                for k in 0..a.entries().len() {
+                    let _ = a.extract(&*src, k, &mut Vec::new());
+                }
+            }
+            i += if i < 200 { 1 } else { 1777 };
+        }
+        for _ in 0..300 {
+            let mut b = bytes[..bytes.len().min(6000)].to_vec();
+            for _ in 0..3 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let at = (seed >> 8) as usize % b.len();
+                b[at] ^= (seed & 0xff) as u8 | 1;
+            }
+            let src = mem(b);
+            if let Ok(a) = crate::lha::Lha::parse(&*src, &Limits::default()) {
+                for k in 0..a.entries().len() {
+                    let _ = a.extract(&*src, k, &mut Vec::new());
+                }
+            }
+        }
+    }
+}
