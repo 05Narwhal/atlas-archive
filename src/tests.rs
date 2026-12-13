@@ -581,3 +581,82 @@ fn stuffit_rle90_and_unsupported_methods() {
     crate::sit::rle90(b"a\x90\x04b\x90\x00c", &mut out).unwrap();
     assert_eq!(out, b"aaaab\x90c");
 }
+
+/// `synth-classic.sit` was built by a script (stored, RLE90, LZW, Huffman, nested folders, a
+/// resource fork) and `unar` extracts it to exactly these bytes.
+#[test]
+fn stuffit_classic_methods_1_2_3_and_folders_match_unar() {
+    let files = sit_extract_all("synth-classic.sit");
+    let get = |p: &str| {
+        &files
+            .iter()
+            .find(|(n, _)| n == p)
+            .unwrap_or_else(|| panic!("{p}: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>()))
+            .1
+    };
+    let small = b"The quick brown fox jumps over the lazy dog.\n".repeat(3);
+    assert_eq!(get("plain.txt"), &small);
+    assert_eq!(
+        hex(get("rle.bin")),
+        "99ec5abf142bbaf85c990a4b4aea50c7a5d27984ad8bc4ce4408a37978a2aec1"
+    );
+    assert_eq!(
+        hex(get("dir/lzw.txt")),
+        "aa95e12e23c8ee338d59584a44fa541c048b093d55386f64731158c050ba7ee1"
+    );
+    assert_eq!(
+        hex(get("dir/sub/huff.txt")),
+        "c58ec8233fc60a360b9b77c643647ba45bf80d47eb0b2f264b4b97bfe78d2db5"
+    );
+    assert_eq!(get("dir/sub/both"), &small);
+    assert_eq!(get("dir/sub/both.rsrc"), &b"RSRC-FORK-".repeat(7));
+    assert_eq!(get("empty"), b"");
+}
+
+/// `synth-v5.sit`: StuffIt 5 folders (each followed by a 36-byte record), a nested folder, a file
+/// without a resource fork and one with; the layout is the one `unar` accepts.
+#[test]
+fn stuffit_5_folders_and_files_without_resource_forks_match_unar() {
+    let files = sit_extract_all("synth-v5.sit");
+    let get = |p: &str| {
+        &files
+            .iter()
+            .find(|(n, _)| n == p)
+            .unwrap_or_else(|| panic!("{p}"))
+            .1
+    };
+    assert_eq!(get("top.txt"), b"top level file\n");
+    assert_eq!(get("dirA/dirB/file1"), b"first file, no resource fork\n");
+    assert_eq!(get("dirA/file2"), b"second: data fork\n");
+    assert_eq!(get("dirA/file2.rsrc"), b"second: RESOURCE fork bytes");
+    let src = mem(fixture("synth-v5.sit"));
+    let s = crate::sit::Sit::parse(&*src, &Limits::default()).unwrap();
+    assert!(
+        s.entries()
+            .iter()
+            .any(|e| e.path == "dirA/dirB" && e.kind == Kind::Dir)
+    );
+}
+
+#[test]
+fn stuffit_synthetic_archives_survive_cuts_and_flips() {
+    for name in ["synth-classic.sit", "synth-v5.sit"] {
+        let good = fixture(name);
+        let step = (good.len() / 300).max(1);
+        for i in (0..good.len()).step_by(step) {
+            for flip in [0x01u8, 0x80, 0xff] {
+                let mut b = good.clone();
+                b[i] ^= flip;
+                let src = mem(b);
+                if let Ok(s) = crate::sit::Sit::parse(&*src, &Limits::default()) {
+                    for e in s.entries() {
+                        if let Data::Member { index } = e.data {
+                            let mut o = Vec::new();
+                            let _ = s.extract(&*src, index as usize, &mut o, &Limits::default());
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

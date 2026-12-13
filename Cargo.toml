@@ -18,7 +18,7 @@ atlas-fs-core = { version = "26.0.3-a", path = "../atlas-fs-core" }
 # MSZIP blocks in CAB (raw deflate with the previous block as history). MIT OR Apache-2.0 OR Zlib.
 miniz_oxide = "0.8"
 # Quantum folders in CAB (checked against cabextract) and StuffIt methods 5, 13 and 15 (checked against unar and the forks' stored CRC-16). Decoders only. MIT.
-compcol = { version = "0.8", default-features = false, features = ["quantum", "lzah", "sit13", "arsenic"] }
+compcol = { version = "0.8", default-features = false, features = ["quantum", "lzah", "sit13", "arsenic", "lzw"] }
 
 [lints.rust]
 unsafe_code = "forbid"

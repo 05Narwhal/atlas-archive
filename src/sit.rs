@@ -4,8 +4,8 @@
 //! StuffIt archives: the classic `SIT!` container (22-byte header, 112-byte entry headers) and
 //! the StuffIt 5 container (`StuffIt (c)1997-...`, `0xA5A5A5A5` entry headers).
 //!
-//! Methods: 0 (stored), 1 (RLE90), 5 (LZAH), 13 and 15 (Arsenic, StuffIt 5). Methods 2, 3, 8 and
-//! 14 and encrypted forks list fine and fail at extraction with an "unsupported" error. Every
+//! Methods: 0 (stored), 1 (RLE90), 2 (LZW, 14 bits as `compress`), 3 (Huffman), 5 (LZAH), 13 and 15
+//! (Arsenic, StuffIt 5). Methods 6, 8 and 14 and encrypted forks list fine and fail at extraction with an "unsupported" error. Every
 //! fork except Arsenic (which checks itself) is verified against its stored CRC-16 when extracted.
 //!
 //! A file has up to two forks. The data fork is the entry `name`; a non-empty resource fork is the
@@ -277,7 +277,11 @@ impl Sit {
                 d.local_time = true;
                 entries.push(d);
                 dir_paths.push((pos, path));
-                pos = fb;
+                // A folder is followed by a 36-byte record, as a file's (checked against `unar`).
+                pos = fb.saturating_add(36);
+                if pos > total {
+                    return Err(bad_at(NAME, fb, "short StuffIt 5 folder record"));
+                }
                 continue;
             }
             let ext = read_vec(
@@ -387,6 +391,14 @@ impl Sit {
                 io(w.write_all(&packed))?;
             }
             1 => rle90(&packed, &mut w)?,
+            2 => {
+                // StuffIt's LZW is `compress` with 14-bit codes and block mode, without its header.
+                let mut framed = Vec::with_capacity(packed.len().saturating_add(3));
+                framed.extend_from_slice(&[0x1f, 0x9d, 0x8e]);
+                framed.extend_from_slice(&packed);
+                run(compcol::lzw::Lzw::decoder(), &framed, &mut w)?;
+            }
+            3 => huffman(&packed, size, &mut w)?,
             5 => {
                 let dec =
                     compcol::lzah::Lzah::decoder_with(compcol::lzah::DecoderConfig::with_len(size));
@@ -468,6 +480,75 @@ pub(crate) fn rle90(packed: &[u8], out: &mut dyn Write) -> Result<()> {
         } else {
             buf.push(b);
             last = Some(b);
+        }
+        if buf.len() >= 8192 {
+            io(out.write_all(&buf))?;
+            buf.clear();
+        }
+    }
+    io(out.write_all(&buf))
+}
+
+/// StuffIt method 3: a Huffman tree stored as bits (MSB first: `1` and 8 bits for a leaf, `0` and
+/// two subtrees for a node; the first subtree is code bit 0), then the coded bytes.
+fn huffman(packed: &[u8], size: usize, out: &mut dyn Write) -> Result<()> {
+    const MAX_NODES: usize = 1024;
+    struct Bits<'a> {
+        d: &'a [u8],
+        pos: usize,
+    }
+    impl Bits<'_> {
+        fn bit(&mut self) -> Option<u8> {
+            let byte = self.d.get(self.pos / 8)?;
+            let b = (byte >> (7 - self.pos % 8)) & 1;
+            self.pos = self.pos.checked_add(1)?;
+            Some(b)
+        }
+    }
+    // Node: (child for bit 0, child for bit 1, 0) or (usize::MAX, usize::MAX, leaf value).
+    fn parse(r: &mut Bits<'_>, nodes: &mut Vec<(usize, usize, u8)>, depth: usize) -> Option<usize> {
+        if depth > 300 || nodes.len() >= MAX_NODES {
+            return None;
+        }
+        let id = nodes.len();
+        if r.bit()? == 1 {
+            let mut v = 0u8;
+            for _ in 0..8 {
+                v = (v << 1) | r.bit()?;
+            }
+            nodes.push((usize::MAX, usize::MAX, v));
+        } else {
+            nodes.push((0, 0, 0));
+            let zero = parse(r, nodes, depth.saturating_add(1))?;
+            let one = parse(r, nodes, depth.saturating_add(1))?;
+            *nodes.get_mut(id)? = (zero, one, 0);
+        }
+        Some(id)
+    }
+    let mut nodes: Vec<(usize, usize, u8)> = Vec::new();
+    let mut r = Bits { d: packed, pos: 0 };
+    let short = || bad(NAME, "Huffman data ends early");
+    let root = parse(&mut r, &mut nodes, 0).ok_or_else(|| bad(NAME, "bad Huffman tree"))?;
+    if nodes.get(root).is_some_and(|n| n.0 == usize::MAX) {
+        return Err(bad(NAME, "Huffman tree of one symbol"));
+    }
+    let mut buf = Vec::with_capacity(8192);
+    for _ in 0..size {
+        let mut at = root;
+        loop {
+            let n = nodes
+                .get(at)
+                .copied()
+                .ok_or_else(|| bad(NAME, "bad Huffman node"))?;
+            if n.0 == usize::MAX {
+                buf.push(n.2);
+                break;
+            }
+            at = if r.bit().ok_or_else(short)? == 0 {
+                n.0
+            } else {
+                n.1
+            };
         }
         if buf.len() >= 8192 {
             io(out.write_all(&buf))?;
