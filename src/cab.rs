@@ -6,7 +6,7 @@
 //! Listing reads only the headers; [`Cab::decode_folder`] decodes one folder
 //! once, and every file of it is a range of those bytes.
 //!
-//! Store, MSZIP and LZX folders decode here (Quantum does not: no tool makes it to check against). Cabinets of a set (a file or a folder
+//! Store, MSZIP, LZX and Quantum folders decode here (Quantum through `compcol`, checked against `cabextract` on libmspack's test cabinets). Cabinets of a set (a file or a folder
 //! that continues in another cabinet) list their entries, and the ones whose
 //! content is elsewhere are [`Data::Missing`].
 
