@@ -207,10 +207,7 @@ impl Cab {
             .unwrap_or(0)
             .min(limits.max_output);
         match folder.method {
-            Method::Store | Method::MsZip | Method::Lzx { .. } => {}
-            Method::Quantum { .. } => {
-                return Err(Error::unsupported("CAB: Quantum is not built yet"));
-            }
+            Method::Store | Method::MsZip | Method::Lzx { .. } | Method::Quantum { .. } => {}
             Method::Unknown(t) => {
                 return Err(Error::unsupported(format!("CAB: compression type {t:#x}")));
             }
@@ -222,6 +219,13 @@ impl Cab {
         let mut written = 0u64;
         let mut lzx = match folder.method {
             Method::Lzx { window_bits } => Some(crate::lzx::Lzx::new(window_bits)?),
+            _ => None,
+        };
+        let mut qtm = match folder.method {
+            Method::Quantum { memory, .. } => Some(
+                compcol::quantum::Decoder::with_window_bits(u32::from(memory))
+                    .map_err(|_| Error::unsupported("CAB: Quantum window size"))?,
+            ),
             _ => None,
         };
         let mut frame_out: Vec<u8> = Vec::new();
@@ -261,6 +265,17 @@ impl Cab {
                     write_out(out, &frame_out)?;
                     written = written.saturating_add(cb_uncomp as u64);
                 }
+                Method::Quantum { .. } => {
+                    let dec = qtm
+                        .as_mut()
+                        .ok_or_else(|| bad_at(NAME, pos, "no Quantum decoder"))?;
+                    frame_out.clear();
+                    frame_out.resize(cb_uncomp, 0);
+                    quantum_block(dec, &data, &mut frame_out)
+                        .map_err(|m| bad_at(NAME, pos, m))?;
+                    write_out(out, &frame_out)?;
+                    written = written.saturating_add(cb_uncomp as u64);
+                }
                 _ => {
                     let payload = data
                         .strip_prefix(b"CK")
@@ -294,6 +309,40 @@ impl Cab {
             }
         }
         Ok(written)
+    }
+}
+
+/// Feeds one CFDATA block to the Quantum decoder and fills `out` exactly
+/// (its length is the block's uncompressed size). The decoder keeps its
+/// window and models across blocks of a folder.
+fn quantum_block(
+    dec: &mut compcol::quantum::Decoder,
+    data: &[u8],
+    out: &mut [u8],
+) -> std::result::Result<(), &'static str> {
+    use compcol::Decoder as _;
+    let mut done = 0usize;
+    let mut fed = 0usize;
+    // Bounded: each pass must make progress or the block is bad.
+    for _ in 0..out.len().saturating_add(data.len()).saturating_add(8) {
+        if done == out.len() {
+            return Ok(());
+        }
+        let input = data.get(fed..).unwrap_or(&[]);
+        let target = out.get_mut(done..).unwrap_or(&mut []);
+        let (p, _) = dec
+            .decode(input, target)
+            .map_err(|_| "Quantum block does not decode")?;
+        fed = fed.saturating_add(p.consumed);
+        done = done.saturating_add(p.written);
+        if p.consumed == 0 && p.written == 0 {
+            break;
+        }
+    }
+    if done == out.len() {
+        Ok(())
+    } else {
+        Err("Quantum block is short")
     }
 }
 

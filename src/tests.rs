@@ -445,3 +445,42 @@ fn cab_lzx_of_a_whole_dll() {
         }
     }
 }
+
+#[test]
+fn cab_quantum_from_libmspack_decodes_like_cabextract() {
+    // `mixed.cab` (libmspack's test set): one folder each of MSZIP, LZX and Quantum; the sha256 of
+    // every member is what `cabextract` writes.
+    cab_files("qtm-mixed.cab", &["mszip.txt", "lzx.txt", "qtm.txt"]);
+}
+
+#[test]
+fn cab_quantum_hostile_cabinets_error_without_panicking() {
+    // `cabextract` itself reports "decompression error" for this one (CVE-2018-18584 test).
+    let bytes = fixture("qtm-max-bad.cab");
+    let src = mem(bytes.clone());
+    let c = cab::Cab::parse(&*src, &Limits::default()).unwrap();
+    let mut out = Vec::new();
+    let _ = c.decode_folder(&*src, 0, &mut out, &Limits::default());
+    // Every single-byte corruption and every truncation of the real Quantum folder: no panic.
+    let good = fixture("qtm-mixed.cab");
+    for i in 0..good.len() {
+        for flip in [0x01u8, 0x80, 0xff] {
+            let mut b = good.clone();
+            b[i] ^= flip;
+            let src = mem(b);
+            if let Ok(c) = cab::Cab::parse(&*src, &Limits::default()) {
+                for f in 0..c.folder_count() {
+                    let mut o = Vec::new();
+                    let _ = c.decode_folder(&*src, f, &mut o, &Limits::default());
+                }
+            }
+        }
+        let src = mem(good[..i].to_vec());
+        if let Ok(c) = cab::Cab::parse(&*src, &Limits::default()) {
+            for f in 0..c.folder_count() {
+                let mut o = Vec::new();
+                let _ = c.decode_folder(&*src, f, &mut o, &Limits::default());
+            }
+        }
+    }
+}
