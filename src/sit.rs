@@ -500,7 +500,7 @@ fn huffman(packed: &[u8], size: usize, out: &mut dyn Write) -> Result<()> {
     impl Bits<'_> {
         fn bit(&mut self) -> Option<u8> {
             let byte = self.d.get(self.pos / 8)?;
-            let b = (byte >> (7 - self.pos % 8)) & 1;
+            let b = (byte >> 7usize.saturating_sub(self.pos & 7)) & 1;
             self.pos = self.pos.checked_add(1)?;
             Some(b)
         }
