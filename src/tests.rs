@@ -261,6 +261,7 @@ fn every_cut_of_every_fixture_returns_without_panic() {
         "gnu.a",
         "mszip.cab",
         "store.cab",
+        "lzx15.cab",
     ] {
         let bytes = fixture(name);
         let step = |i: usize| if i < 600 { 1 } else { 1499 };
@@ -283,7 +284,7 @@ fn every_cut_of_every_fixture_returns_without_panic() {
 #[test]
 fn flipped_bytes_do_not_panic() {
     let mut seed = 0x2545_f491u32;
-    for name in ["newc.cpio", "gnu.a", "mszip.cab"] {
+    for name in ["newc.cpio", "gnu.a", "mszip.cab", "lzx15.cab", "lzx21.cab"] {
         let bytes = fixture(name);
         for _ in 0..400 {
             let mut b = bytes[..bytes.len().min(2048)].to_vec();
@@ -404,5 +405,43 @@ fn lha_headers_that_do_not_advance_are_refused_fast() {
     for b in [l2, l3] {
         let src = mem(b);
         assert!(crate::lha::Lha::parse(&*src, &Limits::default()).is_err());
+    }
+}
+
+#[test]
+fn cab_lzx_made_by_makecab_decodes_to_the_sources() {
+    // Windows `makecab`, LZX with a 2^15 and a 2^21 window: an x86 image (E8 calls), random
+    // bytes (stored blocks) and text, in one solid folder over several frames.
+    for name in ["lzx15.cab", "lzx21.cab"] {
+        cab_files(name, &["dllpart.bin", "rand20.bin", "text30.txt"]);
+    }
+}
+
+/// `ATLAS_ARCHIVE_LZX_DIR` holds `lzx15.cab`, `lzx17.cab`, `lzx21.cab` made by `makecab` from
+/// `k32.dll`, `rand.bin` and `text.txt` beside them (a real DLL of 862 016 bytes).
+#[test]
+#[ignore = "needs ATLAS_ARCHIVE_LZX_DIR"]
+fn cab_lzx_of_a_whole_dll() {
+    let Ok(dir) = std::env::var("ATLAS_ARCHIVE_LZX_DIR") else {
+        return;
+    };
+    for cabname in ["lzx15.cab", "lzx17.cab", "lzx21.cab"] {
+        let src = mem(std::fs::read(format!("{dir}/{cabname}")).unwrap());
+        let c = cab::Cab::parse(&*src, &Limits::default()).unwrap();
+        let mut out = Vec::new();
+        c.decode_folder(&*src, 0, &mut out, &Limits::default())
+            .unwrap();
+        for e in c.entries() {
+            let Data::Folder { offset, .. } = e.data else {
+                panic!()
+            };
+            let want = std::fs::read(format!("{dir}/{}", e.path)).unwrap();
+            assert_eq!(
+                &out[offset as usize..(offset + e.size) as usize],
+                &want[..],
+                "{cabname} {}",
+                e.path
+            );
+        }
     }
 }

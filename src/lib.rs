@@ -47,6 +47,7 @@ pub mod ar;
 pub mod cab;
 pub mod cpio;
 pub mod lha;
+mod lzx;
 mod num;
 
 #[cfg(test)]

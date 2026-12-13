@@ -6,7 +6,7 @@
 //! Listing reads only the headers; [`Cab::decode_folder`] decodes one folder
 //! once, and every file of it is a range of those bytes.
 //!
-//! Store and MSZIP folders decode here. Cabinets of a set (a file or a folder
+//! Store, MSZIP and LZX folders decode here (Quantum does not: no tool makes it to check against). Cabinets of a set (a file or a folder
 //! that continues in another cabinet) list their entries, and the ones whose
 //! content is elsewhere are [`Data::Missing`].
 
@@ -207,8 +207,7 @@ impl Cab {
             .unwrap_or(0)
             .min(limits.max_output);
         match folder.method {
-            Method::Store | Method::MsZip => {}
-            Method::Lzx { .. } => return Err(Error::unsupported("CAB: LZX is not built yet")),
+            Method::Store | Method::MsZip | Method::Lzx { .. } => {}
             Method::Quantum { .. } => {
                 return Err(Error::unsupported("CAB: Quantum is not built yet"));
             }
@@ -221,6 +220,11 @@ impl Cab {
         // The last 32 KiB written, the history of the next MSZIP block.
         let mut history: Vec<u8> = Vec::new();
         let mut written = 0u64;
+        let mut lzx = match folder.method {
+            Method::Lzx { window_bits } => Some(crate::lzx::Lzx::new(window_bits)?),
+            _ => None,
+        };
+        let mut frame_out: Vec<u8> = Vec::new();
         for _ in 0..folder.blocks {
             if written >= want {
                 break;
@@ -247,6 +251,15 @@ impl Cab {
                     }
                     write_out(out, &data)?;
                     written = written.saturating_add(cb_data as u64);
+                }
+                Method::Lzx { .. } => {
+                    let dec = lzx
+                        .as_mut()
+                        .ok_or_else(|| bad_at(NAME, pos, "no LZX decoder"))?;
+                    frame_out.clear();
+                    dec.frame(&data, cb_uncomp, &mut frame_out)?;
+                    write_out(out, &frame_out)?;
+                    written = written.saturating_add(cb_uncomp as u64);
                 }
                 _ => {
                     let payload = data
