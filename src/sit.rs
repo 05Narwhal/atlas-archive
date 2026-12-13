@@ -94,7 +94,7 @@ fn mac_name(b: &[u8]) -> String {
             0 => '_',
             0x20..=0x7f => char::from(c),
             0x80..=0xff => MAC_ROMAN
-                .get(usize::from(c) - 0x80)
+                .get(usize::from(c).saturating_sub(0x80))
                 .copied()
                 .unwrap_or('\u{fffd}'),
             _ => '_',
@@ -162,11 +162,11 @@ impl Sit {
         let mut dirs: Vec<String> = Vec::new();
         let mut pos = CLASSIC_HEADER;
         while pos.checked_add(CLASSIC_ENTRY).is_some_and(|e| e <= total) {
-            let h = read_vec(src, pos, CLASSIC_ENTRY as usize)?;
+            let h = read_vec(src, pos, 112)?;
             let rm = h.first().copied().unwrap_or(0);
             let dm = h.get(1).copied().unwrap_or(0);
             let name_len = usize::from(h.get(2).copied().unwrap_or(0)).min(63);
-            let name = mac_name(h.get(3..3 + name_len).unwrap_or(&[]));
+            let name = mac_name(h.get(3..name_len.saturating_add(3)).unwrap_or(&[]));
             let mtime = mac_time(be32(&h, 80));
             let folder = |m: u8, v: u8| m & 0x6f == v;
             pos = pos.saturating_add(CLASSIC_ENTRY);
@@ -248,10 +248,15 @@ impl Sit {
             let hdr = u64::from(be16(&e, 6));
             let flags = e.get(9).copied().unwrap_or(0);
             let name_len = usize::from(be16(&e, 30));
-            if name_len > MAX_NAME || hdr < 48 + name_len as u64 {
+            if name_len > MAX_NAME
+                || hdr
+                    < u64::try_from(name_len)
+                        .unwrap_or(u64::MAX)
+                        .saturating_add(48)
+            {
                 return Err(bad_at(NAME, pos, "bad StuffIt 5 header size"));
             }
-            let name_bytes = read_vec(src, pos + 48, name_len)?;
+            let name_bytes = read_vec(src, pos.saturating_add(48), name_len)?;
             let name = mac_name(&name_bytes);
             let parent = u64::from(be32(&e, 26));
             let mut path = dir_paths
