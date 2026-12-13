@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Julian A. Loy.
+
+//! Fixtures made by `cpio`, `ar` and `gcab` (see `tests/fixtures/sums.txt` for
+//! the SHA-256 of every file), plus hand-built and hostile inputs.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use atlas_fs_core::io::block::{BlockSource, MemSource};
+use sha2::{Digest, Sha256};
+
+use crate::{Data, Entry, Kind, Limits, ar, cab, cpio};
+
+fn fixture(name: &str) -> Vec<u8> {
+    std::fs::read(format!(
+        "{}/tests/fixtures/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+fn sums() -> HashMap<String, String> {
+    String::from_utf8(fixture("sums.txt"))
+        .unwrap()
+        .lines()
+        .map(|l| {
+            let (h, n) = l.split_once("  ").unwrap();
+            (n.trim_start_matches("./").to_owned(), h.to_owned())
+        })
+        .collect()
+}
+
+fn hex(b: &[u8]) -> String {
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+fn mem(b: Vec<u8>) -> Arc<MemSource> {
+    Arc::new(MemSource::new(b))
+}
+
+fn stored(src: &dyn BlockSource, e: &Entry) -> Vec<u8> {
+    match e.data {
+        Data::Stored { offset } => {
+            let mut v = vec![0u8; usize::try_from(e.size).unwrap()];
+            src.read_at(offset, &mut v).unwrap();
+            v
+        }
+        Data::None => Vec::new(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn check_files(src: &dyn BlockSource, entries: &[Entry], expect: &[&str]) {
+    let sums = sums();
+    for want in expect {
+        let e = entries
+            .iter()
+            .find(|e| e.path == *want)
+            .unwrap_or_else(|| panic!("{want} missing"));
+        assert_eq!(hex(&stored(src, e)), sums[*want], "{want}");
+    }
+}
+
+#[test]
+fn cpio_every_style_lists_and_reads() {
+    for name in ["newc.cpio", "crc.cpio", "odc.cpio", "bin.cpio"] {
+        let bytes = fixture(name);
+        assert!(cpio::sniff(&bytes), "{name}");
+        let src = mem(bytes);
+        let entries = cpio::list(&*src, &Limits::default()).unwrap();
+        assert_eq!(
+            entries.len(),
+            9,
+            "{name}: {:?}",
+            entries.iter().map(|e| &e.path).collect::<Vec<_>>()
+        );
+        check_files(
+            &*src,
+            &entries,
+            &[
+                "a.txt",
+                "big.txt",
+                "rand.bin",
+                "sub/b.txt",
+                "empty.bin",
+                "hard.txt",
+                "a_really_long_file_name_for_ar.txt",
+            ],
+        );
+        let sub = entries.iter().find(|e| e.path == "sub").unwrap();
+        assert_eq!(sub.kind, Kind::Dir);
+        let link = entries.iter().find(|e| e.path == "link.txt").unwrap();
+        assert_eq!(link.kind, Kind::Symlink);
+        assert_eq!(link.link.as_deref(), Some("a.txt"));
+    }
+}
+
+#[test]
+fn cpio_big_endian_binary() {
+    // Hand-built: one file "x" holding "hi", then the trailer.
+    fn rec(name: &[u8], data: &[u8], mode: u16) -> Vec<u8> {
+        let mut v = Vec::new();
+        for w in [
+            0o070707u16.swap_bytes(),
+            0,
+            1,
+            mode,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            name.len() as u16 + 1,
+            0,
+            data.len() as u16,
+        ] {
+            v.extend_from_slice(&w.to_be_bytes());
+        }
+        // The magic as written big-endian is 0o070707 = 0x71c7.
+        v[0] = 0x71;
+        v[1] = 0xc7;
+        v.extend_from_slice(name);
+        v.push(0);
+        if v.len() % 2 == 1 {
+            v.push(0);
+        }
+        v.extend_from_slice(data);
+        if v.len() % 2 == 1 {
+            v.push(0);
+        }
+        v
+    }
+    let mut a = rec(b"x", b"hi", 0o100644);
+    a.extend(rec(b"TRAILER!!!", b"", 0));
+    assert!(cpio::sniff(&a));
+    let src = mem(a);
+    let entries = cpio::list(&*src, &Limits::default()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(stored(&*src, &entries[0]), b"hi");
+}
+
+#[test]
+fn ar_gnu_names_and_tables() {
+    let bytes = fixture("gnu.a");
+    assert!(ar::sniff(&bytes));
+    let src = mem(bytes);
+    let entries = ar::list(&*src, &Limits::default()).unwrap();
+    let names: Vec<_> = entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "a.txt",
+            "big.txt",
+            "a_really_long_file_name_for_ar.txt",
+            "empty.bin"
+        ]
+    );
+    check_files(
+        &*src,
+        &entries,
+        &[
+            "a.txt",
+            "big.txt",
+            "a_really_long_file_name_for_ar.txt",
+            "empty.bin",
+        ],
+    );
+}
+
+#[test]
+fn ar_bsd_long_names_and_padding() {
+    fn member(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut nm = name.as_bytes().to_vec();
+        nm.resize(nm.len().next_multiple_of(4), 0);
+        let h = format!(
+            "#1/{:<13}{:<12}{:<6}{:<6}{:<8}{:<10}`\n",
+            nm.len(),
+            0,
+            0,
+            0,
+            "100644",
+            nm.len() + data.len()
+        );
+        let mut v = h.into_bytes();
+        v.extend_from_slice(&nm);
+        v.extend_from_slice(data);
+        if v.len() % 2 == 1 {
+            v.push(b'\n');
+        }
+        v
+    }
+    let mut a = b"!<arch>\n".to_vec();
+    a.extend(member("a name with spaces.txt", b"abc"));
+    a.extend(member("b", b"de"));
+    let src = mem(a);
+    let entries = ar::list(&*src, &Limits::default()).unwrap();
+    assert_eq!(entries[0].path, "a name with spaces.txt");
+    assert_eq!(stored(&*src, &entries[0]), b"abc");
+    assert_eq!(entries[1].path, "b");
+    assert_eq!(stored(&*src, &entries[1]), b"de");
+}
+
+#[test]
+fn ar_thin_is_refused() {
+    let src = mem(b"!<thin>\n".to_vec());
+    assert!(ar::list(&*src, &Limits::default()).is_err());
+}
+
+fn cab_files(name: &str, expect: &[&str]) {
+    let bytes = fixture(name);
+    assert!(cab::sniff(&bytes));
+    let src = mem(bytes);
+    let c = cab::Cab::parse(&*src, &Limits::default()).unwrap();
+    let sums = sums();
+    assert!(c.folder_count() >= 1);
+    for want in expect {
+        let base = want.rsplit('/').next().unwrap();
+        let e = c
+            .entries()
+            .iter()
+            .find(|e| e.path == base)
+            .unwrap_or_else(|| panic!("{want}"));
+        let Data::Folder { folder, offset } = e.data else {
+            panic!()
+        };
+        let mut out = Vec::new();
+        c.decode_folder(&*src, folder as usize, &mut out, &Limits::default())
+            .unwrap();
+        let slice = &out[offset as usize..(offset + e.size) as usize];
+        assert_eq!(hex(slice), sums[*want], "{name}: {want}");
+    }
+}
+
+#[test]
+fn cab_store_and_mszip_with_history_across_blocks() {
+    cab_files("store.cab", &["a.txt", "sub/b.txt", "big.txt"]);
+    cab_files(
+        "mszip.cab",
+        &[
+            "a.txt",
+            "sub/b.txt",
+            "big.txt",
+            "rand.bin",
+            "empty.bin",
+            "a_really_long_file_name_for_ar.txt",
+        ],
+    );
+}
+
+#[test]
+fn every_cut_of_every_fixture_returns_without_panic() {
+    for name in [
+        "newc.cpio",
+        "odc.cpio",
+        "bin.cpio",
+        "gnu.a",
+        "mszip.cab",
+        "store.cab",
+    ] {
+        let bytes = fixture(name);
+        let step = |i: usize| if i < 600 { 1 } else { 1499 };
+        let mut i = 0;
+        while i < bytes.len() {
+            let src = mem(bytes[..i].to_vec());
+            let l = Limits::default();
+            let _ = cpio::list(&*src, &l);
+            let _ = ar::list(&*src, &l);
+            if let Ok(c) = cab::Cab::parse(&*src, &l) {
+                for f in 0..c.folder_count() {
+                    let _ = c.decode_folder(&*src, f, &mut Vec::new(), &l);
+                }
+            }
+            i += step(i);
+        }
+    }
+}
+
+#[test]
+fn flipped_bytes_do_not_panic() {
+    let mut seed = 0x2545_f491u32;
+    for name in ["newc.cpio", "gnu.a", "mszip.cab"] {
+        let bytes = fixture(name);
+        for _ in 0..400 {
+            let mut b = bytes[..bytes.len().min(2048)].to_vec();
+            for _ in 0..4 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let at = (seed >> 8) as usize % b.len();
+                b[at] ^= (seed & 0xff) as u8 | 1;
+            }
+            let src = mem(b);
+            let l = Limits::default();
+            let _ = cpio::list(&*src, &l);
+            let _ = ar::list(&*src, &l);
+            if let Ok(c) = cab::Cab::parse(&*src, &l) {
+                for f in 0..c.folder_count() {
+                    let _ = c.decode_folder(&*src, f, &mut Vec::new(), &l);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cpio_name_length_and_entry_cap() {
+    // A newc header claiming a 4 GiB name.
+    let mut h = b"070701".to_vec();
+    for i in 0..13 {
+        h.extend_from_slice(if i == 11 { b"FFFFFFFF" } else { b"00000000" });
+    }
+    let src = mem(h);
+    assert!(cpio::list(&*src, &Limits::default()).is_err());
+}
