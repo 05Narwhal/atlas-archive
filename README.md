@@ -12,6 +12,29 @@ Read-only parsers for cpio, ar, CAB, LHA and StuffIt archives in pure Rust, with
 
 Every length, offset and count read from a file is validated before use; the parsers return errors and never panic.
 
+## Quick start
+
+```rust,no_run
+use std::path::Path;
+
+use atlas_archive::{Data, Limits, cpio};
+use atlas_fs_core::io::block::BlockSource;
+use atlas_fs_core::io::file::FileSource;
+
+let source = FileSource::open(Path::new("initramfs.cpio"))?;
+for entry in cpio::list(&source, &Limits::default())? {
+    println!("{:>10}  {}", entry.size, entry.path);
+    // A stored entry is a byte range of the archive; coded ones are decoded into a `Write`.
+    if let Data::Stored { offset } = entry.data {
+        let mut head = vec![0u8; entry.size.min(16) as usize];
+        source.read_at(offset, &mut head)?;
+    }
+}
+# Ok::<(), atlas_fs_core::error::Error>(())
+```
+
+`ar`, `cab`, `lha` and `sit` have the same `list`; see each module for how its entries are read.
+
 ## Install
 
 ```toml
