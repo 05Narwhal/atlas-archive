@@ -47,3 +47,13 @@ Versions follow `26.MAJOR.MINOR-STAGE`: the year, the major and minor version, a
 ## Licence
 
 Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)) or MIT license ([LICENSE-MIT](LICENSE-MIT)) at your option.
+## Capabilities
+
+<!-- capabilities:archive -->
+**Archives (ZIP, TAR, 7z, RAR)** (archive)
+
+| Feature | Read | Write |
+|---|---|---|
+| Browse | implemented: ZIP, TAR and 7z; RAR through libarchive | - |
+| Create | - | partial: creation exists in part (crates/lib/src/archive/write.rs): lane R finds out what, then builds ZIP, 7z and TAR |
+<!-- /capabilities:archive -->
