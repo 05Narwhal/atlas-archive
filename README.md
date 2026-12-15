@@ -54,6 +54,6 @@ Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-A
 
 | Feature | Read | Write |
 |---|---|---|
-| Browse | implemented: ZIP, TAR and 7z; RAR through libarchive | - |
+| Browse | generated images (`doc:tools/y5/diff-check.sh`): ZIP, 7z, TAR (plain, gz, xz) and cpio made by the native tools, tree and content hashes equal; RAR through libarchive is read from the seeds, not differentially checked | - |
 | Create | - | partial: creation exists in part (crates/lib/src/archive/write.rs): lane R finds out what, then builds ZIP, 7z and TAR |
 <!-- /capabilities:archive -->
