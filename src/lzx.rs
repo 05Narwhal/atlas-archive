@@ -484,6 +484,9 @@ fn read_lengths(b: &mut Bits<'_>, lens: &mut [u8], lo: usize, hi: usize) -> Resu
             19 => {
                 let run = b.read(1) as usize + 4;
                 let z2 = tree.decode(b)?;
+                if z2 > 16 {
+                    return Err(bad(NAME, "a run repeats a code that is not a length"));
+                }
                 let prev = lens.get(x).copied().unwrap_or(0);
                 (run, Some(((u32::from(prev) + 17 - z2 as u32) % 17) as u8))
             }
@@ -524,5 +527,18 @@ fn e8_translate(data: &mut [u8], frame_start: usize, filesize: u32) {
         }
         i += 4;
         cur += 5;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_run_code_is_refused() {
+        // A pre-tree of the codes 18 and 19 only, then 19 repeating 19.
+        let input = [0, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x00, 0x00, 0xa0];
+        let mut lens = [0u8; 16];
+        assert!(read_lengths(&mut Bits::new(&input), &mut lens, 0, 16).is_err());
     }
 }
