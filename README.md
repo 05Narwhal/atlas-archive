@@ -51,10 +51,10 @@ Licensed under either of Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-A
 ## Capabilities
 
 <!-- capabilities:archive -->
-**Archives (ZIP, TAR, 7z, RAR)** (archive)
+**Archives** (archive)
 
 | Feature | Read | Write |
 |---|---|---|
-| Browse | generated images (`doc:tools/y5/diff-check.sh`): ZIP, 7z, TAR (plain, gz, xz) and cpio made by the native tools, tree and content hashes equal; RAR through libarchive is read from the seeds, not differentially checked | - |
-| Create | - | partial: creation exists in part (crates/lib/src/archive/write.rs): lane R finds out what, then builds ZIP, 7z and TAR |
+| Browse | generated images (`doc:tools/y5/diff-check.sh`): this crate reads cpio, ar, CAB, LHA and StuffIt (cpio made by the native tool: tree and content hashes equal). Disk Atlas also reads ZIP, 7z and TAR (plain, gz, xz), checked the same way, and RAR through libarchive, read from the seeds and not differentially checked | - |
+| Create | - | partial: this crate writes nothing; Disk Atlas creates ZIP, 7z and TAR (plain, gz, xz, zst), always as a new file |
 <!-- /capabilities:archive -->
