@@ -35,10 +35,23 @@ pub fn sniff(head: &[u8]) -> bool {
 /// How a folder's blocks are coded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
+    /// Stored as it is.
     Store,
+    /// MSZIP: DEFLATE with the previous block as history.
     MsZip,
-    Quantum { level: u8, memory: u8 },
-    Lzx { window_bits: u8 },
+    /// Quantum.
+    Quantum {
+        /// The compression level the maker used.
+        level: u8,
+        /// The window size as a power of two.
+        memory: u8,
+    },
+    /// LZX.
+    Lzx {
+        /// The window size as a power of two.
+        window_bits: u8,
+    },
+    /// A type this crate does not know, as the folder header has it. It cannot be decoded.
     Unknown(u16),
 }
 

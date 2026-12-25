@@ -11,9 +11,10 @@
 //! folder or an entry at a time into a `Write`.
 //!
 //! Archives are hostile input: every length and offset is checked, parsers
-//! return errors and never panic, and every decoder is bounded by the sizes
-//! the caller allows ([`Limits`]).
-
+//! return errors and never panic, and listing and decoding are bounded
+//! ([`Limits`], and the sizes the headers declare). The guide below covers
+//! each topic.
+#![doc = include_str!("../docs/guide.md")]
 #![forbid(unsafe_code)]
 #![warn(
     clippy::arithmetic_side_effects,
@@ -57,7 +58,9 @@ mod tests;
 /// What an entry is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
+    /// A file.
     File,
+    /// A folder.
     Dir,
     /// A symbolic link; [`Entry::link`] is the target.
     Symlink,
@@ -71,11 +74,22 @@ pub enum Data {
     /// No content (folders, links, special files).
     None,
     /// `size` bytes at this offset of the archive.
-    Stored { offset: u64 },
+    Stored {
+        /// Where the content starts in the archive, in bytes.
+        offset: u64,
+    },
     /// CAB: `size` bytes at this offset of the folder's decoded bytes.
-    Folder { folder: u32, offset: u64 },
+    Folder {
+        /// The folder's index, for [`cab::Cab::decode_folder`].
+        folder: u32,
+        /// Where the content starts in the decoded folder, in bytes.
+        offset: u64,
+    },
     /// The member with this index of the archive's own member list (LHA, StuffIt).
-    Member { index: u32 },
+    Member {
+        /// The member's index, for the archive's `extract`.
+        index: u32,
+    },
     /// The content is in another cabinet of a set.
     Missing,
 }
@@ -85,6 +99,7 @@ pub enum Data {
 pub struct Entry {
     /// The path as stored, with `/` or `\` separators. Hostile: the caller sanitizes it.
     pub path: String,
+    /// What the entry is.
     pub kind: Kind,
     /// Size of the content in bytes (as declared by the archive).
     pub size: u64,
@@ -94,10 +109,13 @@ pub struct Entry {
     pub local_time: bool,
     /// Unix mode bits when the format has them.
     pub mode: Option<u32>,
+    /// Unix user id when the format has it.
     pub uid: Option<u32>,
+    /// Unix group id when the format has it.
     pub gid: Option<u32>,
     /// Link target text; never followed.
     pub link: Option<String>,
+    /// Where the content is.
     pub data: Data,
 }
 

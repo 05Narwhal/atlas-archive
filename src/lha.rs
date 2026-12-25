@@ -65,6 +65,7 @@ pub struct Lha {
 }
 
 impl Lha {
+    /// Reads every header of the archive in `src`. No data is decoded.
     #[allow(
         clippy::arithmetic_side_effects,
         clippy::cast_possible_truncation,
@@ -103,6 +104,7 @@ impl Lha {
         Ok(Self { entries, members })
     }
 
+    /// The entries. An entry's position here is its member index.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

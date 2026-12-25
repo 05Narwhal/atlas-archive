@@ -5,8 +5,10 @@
 //! the StuffIt 5 container (`StuffIt (c)1997-...`, `0xA5A5A5A5` entry headers).
 //!
 //! Methods: 0 (stored), 1 (RLE90), 2 (LZW, 14 bits as `compress`), 3 (Huffman), 5 (LZAH), 13 and 15
-//! (Arsenic, StuffIt 5). Methods 6, 8 and 14 and encrypted forks list fine and fail at extraction with an "unsupported" error. Every
-//! fork except Arsenic (which checks itself) is verified against its stored CRC-16 when extracted.
+//! (Arsenic, StuffIt 5). Methods 6, 8 and 14 and encrypted forks list fine and fail at extraction
+//! with an "unsupported" error; a password-protected StuffIt 5 archive is refused as a whole.
+//! Every fork except Arsenic (which checks itself) is verified against its stored CRC-16 when
+//! extracted.
 //!
 //! A file has up to two forks. The data fork is the entry `name`; a non-empty resource fork is the
 //! entry `name.rsrc` (the convention of `unar`).
@@ -144,6 +146,7 @@ fn entries_has_rsrc(m: &Member) -> bool {
 }
 
 impl Sit {
+    /// Reads every entry header of the archive in `src`. No data is decoded.
     pub fn parse(src: &dyn BlockSource, limits: &Limits) -> Result<Self> {
         let head = read_vec(src, 0, 22.min(usize::try_from(src.len()).unwrap_or(22)))?;
         if classic_magic(&head) {
@@ -340,6 +343,7 @@ impl Sit {
         Ok(Self { entries, members })
     }
 
+    /// The entries, one for each folder and each listed fork.
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
